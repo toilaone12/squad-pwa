@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e293b" />
+  <title>Quản Lý Công Việc Tiểu Đội</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <h1>Quản Lý Công Việc Tiểu Đội</h1>
+      <div class="backup-actions">
+        <button type="button" id="btn-export" class="secondary">Xuất JSON</button>
+        <label class="secondary file-btn">
+          Nhập JSON
+          <input type="file" id="file-import" accept="application/json" hidden />
+        </label>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-tab="members">Thành viên</button>
+      <button class="tab" data-tab="tasks">Công việc</button>
+      <button class="tab" data-tab="assign">Phân việc</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: THÀNH VIÊN -->
+    <section id="tab-members" class="panel active">
+      <h2>Form Thành viên</h2>
+      <form id="member-form" class="grid-form">
+        <input type="hidden" id="m-id" />
+        <input id="m-name" placeholder="Họ tên" required />
+        <input id="m-phone" placeholder="SĐT" />
+        <input id="m-age" type="number" min="16" max="65" placeholder="Tuổi" />
+        <input id="m-role" placeholder="Chức vụ (vd: Tiểu đội trưởng)" required />
+        <div class="actions">
+          <button type="submit">Lưu thành viên</button>
+          <button type="button" id="m-cancel" class="secondary">Hủy</button>
+        </div>
+      </form>
+      <div id="member-list" class="cards"></div>
+    </section>
+
+    <!-- TAB 2: CÔNG VIỆC -->
+    <section id="tab-tasks" class="panel">
+      <h2>Form Công việc</h2>
+      <form id="task-form" class="grid-form">
+        <input type="hidden" id="t-id" />
+        <select id="t-pair" required></select>
+        <input id="t-detail" placeholder="Chi tiết công việc" required />
+        <div class="actions">
+          <button type="submit">Lưu công việc</button>
+          <button type="button" id="t-cancel" class="secondary">Hủy</button>
+        </div>
+      </form>
+      <div id="task-list" class="cards"></div>
+    </section>
+
+    <!-- TAB 3: PHÂN VIỆC -->
+    <section id="tab-assign" class="panel">
+      <h2>Form Phân việc (Xoay vòng)</h2>
+      <form id="assign-form" class="grid-form">
+        <select id="a-task" required></select>
+        <input id="a-count" type="number" min="1" placeholder="Tổng thành viên cần phân" required />
+        <label class="check">
+          <input type="checkbox" id="a-use-pair" checked />
+          Ưu tiên lọc theo Cặp tham gia làm việc (id_ctgcv)
+        </label>
+        <div class="actions">
+          <button type="submit">Phân việc tự động</button>
+          <!-- <button type="button" id="a-reset-cursor" class="secondary">Reset con trỏ vòng</button> -->
+        </div>
+      </form>
+      <div id="assign-list" class="cards"></div>
+    </section>
+  </main>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
