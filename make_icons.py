@@ -1,21 +1,32 @@
 from pathlib import Path
-import struct, zlib
+import math, struct, zlib
 
-def make_png(path: Path, size: int, bg=(30, 41, 59), fg=(37, 99, 235)):
+def make_png(path: Path, size: int, bg=(13, 58, 39), fg=(255, 201, 60)):
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
 
+    # Ngôi sao vàng 5 cánh trên nền xanh, lấy mẫu 3x3 mỗi điểm cho mịn cạnh
+    c = size / 2.0
+    pts = []
+    for k in range(10):
+        r = size * (0.36 if k % 2 == 0 else 0.1375)
+        a = math.pi * k / 5
+        pts.append((c + r * math.sin(a), size * 0.525 - r * math.cos(a)))
+
+    def inside(x, y):
+        hit = False
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                hit = not hit
+        return hit
+
     raw = bytearray()
-    cx = cy = size / 2.0
-    r_outer = size * 0.42
-    r_inner = size * 0.22
     for y in range(size):
         raw.append(0)
         for x in range(size):
-            d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
-            color = fg if d <= r_outer and (d >= r_inner or abs(x - cx) < size * 0.06) else bg
-            raw.extend((*color, 255))
+            t = sum(inside(x + (i + 0.5) / 3, y + (j + 0.5) / 3) for i in range(3) for j in range(3)) / 9
+            raw.extend((*(round(b + (f - b) * t) for b, f in zip(bg, fg)), 255))
 
     ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw), level=9)

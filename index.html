@@ -1,89 +1,269 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-theme="light">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#1e293b" />
+  <meta name="theme-color" content="#0d3a27" />
   <title>Quản Lý Công Việc Tiểu Đội</title>
 
   <link rel="manifest" href="./manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
 
+  <script>
+    // Chọn giao diện trước khi vẽ trang để không bị nháy màu
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("theme"); } catch (e) { }
+      if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
+
 <body>
   <header class="topbar">
-    <div class="topbar-row">
-      <h1>Quản Lý Công Việc Tiểu Đội</h1>
-      <div class="backup-actions">
-        <button type="button" id="btn-export" class="secondary">Xuất JSON</button>
-        <label class="secondary file-btn">
-          Nhập JSON
-          <input type="file" id="file-import" accept="application/json" hidden />
-        </label>
-      </div>
+    <h1>Công việc tiểu đội</h1>
+    <div class="top-actions">
+      <button type="button" id="btn-theme" class="top-btn" aria-label="Đổi giao diện sáng hoặc tối">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.500z" />
+        </svg>
+      </button>
+      <button type="button" id="btn-export" class="top-btn">Sao lưu</button>
+      <label class="top-btn">
+        Khôi phục
+        <input type="file" id="file-import" accept="application/json" class="sr-only" />
+      </label>
     </div>
-    <nav class="tabs">
-      <button class="tab active" data-tab="members">Thành viên</button>
-      <button class="tab" data-tab="tasks">Công việc</button>
-      <button class="tab" data-tab="assign">Phân việc</button>
-    </nav>
   </header>
 
+  <nav class="tabs" aria-label="Các mục">
+    <button class="tab active" data-tab="assign" aria-pressed="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M4 12a8 8 0 0 1 13.7-5.700L20 8.500M20 4v4.500h-4.500M20 12a8 8 0 0 1-13.7 5.700L4 15.500M4 20v-4.500h4.5" />
+      </svg>
+      Phân việc
+    </button>
+    <button class="tab" data-tab="tasks" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 1.5-2M4 12l1 1 1.5-2M4 18l1 1 1.5-2" />
+      </svg>
+      Công việc
+    </button>
+
+    <button class="tab" data-tab="guard" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3 8-7.5 9.5-4.5-1.5-7.5-5-7.5-9.5V6zM12 8v4l2.5 1.5" />
+      </svg>
+      Trực gác
+    </button>
+    <button class="tab" data-tab="members" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="9" cy="8" r="3.5" />
+        <path d="M2.5 20c.5-4 3-6 6.5-6s6 2 6.5 6M15.5 4.800a3.5 3.5 0 0 1 0 6.400M18 14.500c2 .8 3.2 2.7 3.5 5.5" />
+      </svg>
+      Thành viên
+    </button>
+  </nav>
+
   <main class="container">
-    <!-- TAB 1: THÀNH VIÊN -->
-    <section id="tab-members" class="panel active">
-      <h2>Form Thành viên</h2>
-      <form id="member-form" class="grid-form">
-        <input type="hidden" id="m-id" />
-        <input id="m-name" placeholder="Họ tên" required />
-        <input id="m-phone" placeholder="SĐT" />
-        <input id="m-age" type="number" min="16" max="65" placeholder="Tuổi" />
-        <input id="m-role" placeholder="Chức vụ (vd: Tiểu đội trưởng)" required />
-        <div class="actions">
-          <button type="submit">Lưu thành viên</button>
-          <button type="button" id="m-cancel" class="secondary">Hủy</button>
+    <!-- PHÂN VIỆC -->
+    <section id="tab-assign" class="panel active">
+      <div class="assign-layout">
+        <div class="hero">
+          <div class="dial-wrap">
+            <div id="dial" class="dial"></div>
+            <div class="dial-center" aria-live="polite">
+              <svg class="star" viewBox="0 0 100 100" aria-hidden="true">
+                <path d="M50 5l10.5 32.500H95L67 57.5 78 91 50 70.5 22 91l11-33.500L5 37.500h34.500z" />
+              </svg>
+              <strong id="dial-round"></strong>
+              <span id="dial-left"></span>
+            </div>
+          </div>
+          <ul class="legend">
+            <li data-state="now">Làm lần này</li>
+            <li data-state="done">Đã xong lượt</li>
+            <li data-state="owe">Nợ lượt</li>
+            <li data-state="busy">Bận</li>
+          </ul>
+          <p class="hint">Bấm vào tên trên vòng để báo bận</p>
+        </div>
+
+        <form id="assign-form" class="sheet">
+          <label class="field">
+            <span>Công việc</span>
+            <select id="a-task" required></select>
+          </label>
+          <div class="field">
+            <label for="a-count">Số người cần</label>
+            <div class="stepper">
+              <button type="button" data-step="-1" aria-label="Bớt một người">−</button>
+              <input id="a-count" type="number" inputmode="numeric" min="1" value="1" required />
+              <button type="button" data-step="1" aria-label="Thêm một người">+</button>
+            </div>
+          </div>
+
+          <h2>Lần này tới lượt</h2>
+          <ol id="plan-list" class="plan"></ol>
+          <p id="plan-problem" class="problem" role="status"></p>
+
+          <label class="check" id="makeup-row" hidden>
+            <input type="checkbox" id="a-makeup" class="switch" checked />
+            <span>Người bận làm bù ở lần sau<small>Tắt nếu muốn miễn lượt này cho họ</small></span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="a-use-pair" class="switch" checked />
+            <span>Chỉ lấy người trong nhóm của việc này</span>
+          </label>
+
+          <button type="submit" id="a-submit" class="primary">Phân việc</button>
+        </form>
+      </div>
+
+      <h2 class="list-title">Đã phân</h2>
+      <div id="assign-list" class="cards"></div>
+    </section>
+        <!-- TRỰC GÁC -->
+    <section id="tab-guard" class="panel">
+            <!-- LỊCH TRỰC CỦA LỚP -->
+      <div class="sheet duty">
+        <h2>Lịch trực lớp B7C24</h2>
+        <div id="duty-news" class="duty-news" role="status">
+          <strong id="duty-title"></strong>
+          <p id="duty-text"></p>
+        </div>
+        <ul id="duty-list" class="plan"></ul>
+        <label id="duty-fix" class="duty-fix" hidden>
+          <span id="duty-fix-label"></span>
+          <select id="duty-squad"></select>
+        </label>
+        <div class="form-actions">
+          <label class="primary file-btn">Chọn ảnh lịch trực<input type="file" id="duty-file" accept="image/*" class="sr-only" /></label>
+          <button type="button" id="duty-edit" class="secondary">Sửa lịch</button>
+        </div>
+        <p id="duty-status" class="meta" role="status"></p>
+
+        <form id="duty-review" hidden>
+          <h2>Xem lại trước khi lưu</h2>
+          <p id="duty-note" class="meta"></p>
+          <details id="duty-photo-box" hidden>
+            <summary>Mở ảnh để so</summary>
+            <img id="duty-photo" alt="Ảnh lịch trực vừa chọn" />
+          </details>
+          <div id="duty-rows"></div>
+          <datalist id="places"></datalist>
+          <button type="button" id="duty-add" class="secondary">Thêm buổi</button>
+          <div class="form-actions">
+            <button type="button" id="duty-cancel" class="secondary">Bỏ</button>
+            <button type="submit" class="primary">Lưu</button>
+          </div>
+        </form>
+      </div>
+      <form id="guard-form" class="sheet">
+        <label class="field">
+          <span>Đêm gác</span>
+          <input type="date" id="g-date" required />
+        </label>
+        <h2>Ca gác lần này</h2>
+        <ol id="guard-plan" class="plan"></ol>
+        <p id="guard-rest" class="meta"></p>
+        <p id="guard-problem" class="problem" role="status"></p>
+        <div class="form-actions">
+          <button type="submit" id="g-submit" class="primary">Phân gác</button>
+          <button type="button" id="g-setup" class="secondary">Sửa ca</button>
         </div>
       </form>
-      <div id="member-list" class="cards"></div>
+      <h2 class="list-title">Đã phân gác</h2>
+      <div id="guard-list" class="cards"></div>
+
+      <dialog id="guard-dialog" class="dialog" aria-labelledby="guard-dialog-title">
+        <form id="guard-setup">
+          <h2 id="guard-dialog-title">Thời gian trực</h2>
+          <div id="slot-rows"></div>
+          <button type="button" id="slot-add" class="secondary">Thêm ca</button>
+          <h2>Cặp trực gác</h2>
+          <div id="pair-rows"></div>
+          <p id="setup-problem" class="problem" role="alert"></p>
+          <div class="form-actions">
+            <button type="button" id="setup-close" class="secondary">Đóng</button>
+            <button type="submit" class="primary">Lưu</button>
+          </div>
+        </form>
+      </dialog>
     </section>
 
-    <!-- TAB 2: CÔNG VIỆC -->
+
+    <!-- CÔNG VIỆC -->
     <section id="tab-tasks" class="panel">
-      <h2>Form Công việc</h2>
-      <form id="task-form" class="grid-form">
+      <form id="task-form" class="sheet">
+        <h2 id="t-title">Thêm công việc</h2>
         <input type="hidden" id="t-id" />
-        <select id="t-pair" required></select>
-        <input id="t-detail" placeholder="Chi tiết công việc" required />
-        <div class="actions">
-          <button type="submit">Lưu công việc</button>
-          <button type="button" id="t-cancel" class="secondary">Hủy</button>
+        <label class="field">
+          <span>Nội dung</span>
+          <input id="t-detail" placeholder="Ví dụ: Dọn vệ sinh khu nhà ở" autocomplete="off" required />
+        </label>
+        <label class="field">
+          <span>Nhóm tham gia</span>
+          <select id="t-pair" required></select>
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="primary">Lưu công việc</button>
+          <button type="button" id="t-cancel" class="secondary" hidden>Hủy</button>
         </div>
       </form>
+      <h2 class="list-title">Danh sách <span id="task-count"></span></h2>
       <div id="task-list" class="cards"></div>
     </section>
 
-    <!-- TAB 3: PHÂN VIỆC -->
-    <section id="tab-assign" class="panel">
-      <h2>Form Phân việc (Xoay vòng)</h2>
-      <form id="assign-form" class="grid-form">
-        <select id="a-task" required></select>
-        <input id="a-count" type="number" min="1" placeholder="Tổng thành viên cần phân" required />
-        <label class="check">
-          <input type="checkbox" id="a-use-pair" checked />
-          Ưu tiên lọc theo Cặp tham gia làm việc (id_ctgcv)
+    <!-- THÀNH VIÊN -->
+    <section id="tab-members" class="panel">
+      <form id="member-form" class="sheet">
+        <h2 id="m-title">Thêm thành viên</h2>
+        <input type="hidden" id="m-id" />
+        <label class="field">
+          <span>Họ tên</span>
+          <input id="m-name" autocomplete="off" required />
         </label>
-        <div class="actions">
-          <button type="submit">Phân việc tự động</button>
-          <!-- <button type="button" id="a-reset-cursor" class="secondary">Reset con trỏ vòng</button> -->
+        <label class="field">
+          <span>Chức vụ</span>
+          <input id="m-role" placeholder="Ví dụ: Học viên" list="roles" autocomplete="off" required />
+          <datalist id="roles">
+            <option>Tiểu đội trưởng</option>
+            <option>Tiểu đội phó</option>
+            <option>Học viên</option>
+          </datalist>
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="primary">Lưu thành viên</button>
+          <button type="button" id="m-cancel" class="secondary" hidden>Hủy</button>
         </div>
       </form>
-      <div id="assign-list" class="cards"></div>
+      <h2 class="list-title">Tiểu đội <span id="member-count"></span></h2>
+      <div id="member-list" class="cards"></div>
     </section>
   </main>
 
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="confirm" class="dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="form-actions">
+        <button value="" class="secondary">Giữ lại</button>
+        <button value="ok" id="confirm-ok" class="primary danger">Xóa</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="./app.js" defer></script>
 </body>
+
 </html>
