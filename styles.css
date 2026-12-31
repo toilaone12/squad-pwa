@@ -334,3 +334,52 @@ button { border: 0; background: none; touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===== iPhone: ô ngày, ô giờ không tràn sang ô bên cạnh ===== */
+input[type="date"], input[type="time"] { -webkit-appearance: none; appearance: none; display: block; max-width: 100%; text-align: left; }
+input::-webkit-date-and-time-value { text-align: left; margin: 0; }
+.sheet input[type="date"], .setup-row input[type="time"] { padding-block: 0; line-height: 44px; }
+.setup-row.doubt input:not([type="date"]) { border-color: var(--gold); background: var(--gold-tint); }
+@media (max-width: 480px) {
+  #duty-rows .setup-row { grid-template-columns: 1fr 44px; }
+  #duty-rows .setup-row [data-drop] { grid-area: 1 / 2; }
+  #duty-rows .setup-row input:not([type="date"]) { grid-area: 2 / 1; }
+}
+
+/* ===== Trực lễ ===== */
+.tabs { grid-template-columns: repeat(5, 1fr); width: min(480px, calc(100% - 20px)); }
+.tabs::before { width: calc((100% - 12px) / 5); }
+.tab { font-size: 11px; padding-inline: 0; white-space: nowrap; }
+#tab-holiday { max-width: 720px; margin: 0 auto; padding-top: 20px; }
+#holiday-form .form-actions .secondary { padding-inline: 14px; }
+#h-add, #h-edit { flex: 1; font-size: 15px; }
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 4px 12px; }
+.list-head .list-title { margin: 0; }
+.list-head .secondary { min-height: 42px; font-size: 15px; padding: 0 16px; }
+.dialog-form { display: grid; gap: 14px; }
+.dialog-form .field input { width: 100%; min-width: 0; min-height: 48px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--field); }
+.dialog-form .field input[type="date"] { padding-block: 0; line-height: 44px; }
+.dialog-form .stepper input { text-align: center; font-weight: 800; font-size: 20px; appearance: textfield; -moz-appearance: textfield; }
+.dialog-form .busy-btn { min-height: 50px; border-radius: 16px; }
+.segments { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.segments button { min-height: 46px; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 1.5px var(--line); transition: background-color .25s, color .25s; }
+.segments button[aria-pressed="true"] { background: var(--green); color: var(--on-green); box-shadow: none; font-weight: 700; }
+.group-rows { display: grid; gap: 10px; }
+.group-box { padding: 12px; border-radius: 16px; background: var(--field); animation: swap .4s var(--ease) backwards; animation-delay: calc(var(--i) * 50ms); }
+.group-box.next { background: var(--gold-tint); box-shadow: inset 0 0 0 1.5px var(--gold); }
+.group-box > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.group-box select, #swap-rows select { width: 100%; min-width: 0; min-height: 42px; padding: 0 8px; font-size: 15px; background: var(--sheet); }
+#swap-rows label { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 10px; }
+.card-tools { display: flex; flex-direction: column; gap: 6px; }
+.dialog.wide { width: min(620px, calc(100% - 24px)); }
+.export-picks { display: grid; gap: 8px; }
+.export-picks label { display: flex; align-items: center; gap: 10px; }
+.export-picks input { width: 20px; height: 20px; flex: none; accent-color: var(--green); }
+/* Tờ giấy in: luôn nền trắng chữ đen, kể cả khi dùng giao diện tối */
+.paper { padding: 16px; border-radius: 8px; background: #fff; color: #000; font-family: "Times New Roman", Times, serif; box-shadow: inset 0 0 0 1px #ccc; }
+.paper table { width: 100%; border-collapse: collapse; }
+.paper caption { padding-bottom: 12px; font-weight: 700; font-size: 18px; }
+.paper th, .paper td { padding: 8px 10px; border: 1px solid #000; vertical-align: middle; text-align: center; }
+.paper td:last-child { text-align: left; }
+.paper th:first-child { width: 42%; }
+#group-dialog .form-actions button { flex: 1; padding-inline: 8px; font-size: 15px; }

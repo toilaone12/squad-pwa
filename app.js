@@ -279,18 +279,22 @@ function resetMemberForm() {
 $("m-cancel").onclick = resetMemberForm;
 
 async function renderMembers() {
-  const [list, assigns] = await Promise.all([getAll("thanh_vien"), getAll("phan_viec")]);
+   const [list, works, guards, holidays] = await Promise.all(["thanh_vien", "phan_viec", "phan_truc_gac", "phan_nghi_le"].map(getAll));
   list.sort((a, b) => a.id - b.id);
   const short = shortNames(list);
-  const done = {};
-  assigns.forEach((a) => { done[a.id_tv] = (done[a.id_tv] || 0) + 1; });
+    // Đếm theo người thực sự làm, nên người thay được tính, người báo bận thì không
+  const tally = (ids) => ids.reduce((c, id) => ({ ...c, [id]: (c[id] || 0) + 1 }), {});
+  const work = tally(works.map((r) => r.id_tv));
+  const guardCount = tally(guards.flatMap((r) => [r.id_tv1, r.id_tv2]));
+  const holidayCount = tally(holidays.flatMap((r) => r.thanh_vien));
   $("member-count").textContent = `${list.length} người`;
   $("member-list").innerHTML = list.map((m, i) => `
     <div class="card" style="--i:${i}">
       <span class="avatar">${escapeHtml(short[m.id])}</span>
       <div class="card-body">
         <strong>${escapeHtml(m.ten_thanh_vien)}</strong>
-        <div class="meta">${escapeHtml(m.chuc_vu)} · đã làm ${done[m.id] || 0} lần</div>
+            <div class="meta">${escapeHtml(m.chuc_vu)}</div>
+        <div>Đã làm việc: ${work[m.id] || 0} lần - Đã gác: ${guardCount[m.id] || 0} lần - Đã trực lễ: ${holidayCount[m.id] || 0} lần</div>
       </div>
       <div class="actions">
         <button class="icon-btn" data-edit="${m.id}" aria-label="Sửa ${escapeHtml(m.ten_thanh_vien)}">${ICONS.edit}</button>
@@ -1092,6 +1096,7 @@ async function cleanPhoto(file) {
     }
   };
   mark(h, w, (y, x) => y * w + x);
+  const rules = line.slice(); // chỉ đường kẻ ngang, dùng để tìm ô tiêu đề
   mark(w, h, (x, y) => y * w + x);
 
   for (let i = 0; i < w * h; i++) {
@@ -1099,7 +1104,7 @@ async function cleanPhoto(file) {
     px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = ink[i] && !near ? 0 : 255;
   }
   ctx.putImageData(img, 0, 0);
-  return canvas;
+  return { canvas, rules, w, h };
 }
 
 const noAccent = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D");
@@ -1152,15 +1157,33 @@ function findClass(words, pattern) {
     const parts = code(w).match(/B\d[A-Z]*[CK]\d{1,2}/g) || [];
     return parts.map((text, i) => ({ ...w, text, x: w.x + (i - (parts.length - 1) / 2) * (w.w / parts.length) }));
   });
-  const gaps = cells.flatMap((a) => cells.map((b) => Math.abs(a.x - b.x))).filter((g) => g > 90);
-  const width = Math.min(300, gaps.length ? Math.min(...gaps) : 200); // bề ngang một cột
+  // Bề ngang một cột: khoảng cách tới ô kế bên trên cùng một dòng
+  const gaps = cells.flatMap((a) => {
+    const right = cells.filter((b) => b.x - a.x > 60 && Math.abs(level(b) - level(a)) < pitch * 0.4).map((b) => b.x - a.x);
+    return right.length ? [[a.y, Math.min(...right)]] : [];
+  });
+  const width = gaps.length ? median(gaps.map((g) => g[1])) : 200;
+  const sure = gaps.filter((g) => Math.abs(g[1] - width) < width * 0.35);
+  const widthAt = sure.length > 5 ? fitLine(sure) : () => width; // ảnh chéo thì cột rộng hẹp dần
+  const dateAt = fitLine(dates.map((d) => [d.y, d.x])); // ảnh chéo thì cột ngày cũng xiên
+  // Gom các ô thẳng hàng dọc thành cột 1, 2, 3...
+  const colOf = new Map();
+  const slot = (w) => (w.x - dateAt(w.y)) / widthAt(w.y);
+  let col = 0, before = -Infinity;
+  [...cells].sort((a, b) => slot(a) - slot(b)).forEach((w) => {
+    if (slot(w) - before > 0.35) col++;
+    before = slot(w);
+    colOf.set(w, col);
+  });
+
   const found = new Map();
+  const grid = []; // mọi ô đọc được, để biết mỗi cột nằm ở đâu
   const byCode = new Map(); // mỗi tên lớp xuất hiện ở những ngày nào
   const seen = new Map(); // mỗi ngày đọc được những cột nào
   for (const w of cells) {
     // Dò từng cột sang trái tới cột ngày, nên ảnh chụp chéo vẫn đúng dòng
     let cur = w;
-    while (cur.x - colX > width * 1.5) {
+    while (cur.x - dateAt(cur.y) > width * 1.5) {
       const left = cells.filter((c) => c.x < cur.x - width * 0.5 && c.x > cur.x - width * 1.5);
       if (!left.length) break;
       const next = left.reduce((a, b) => (Math.abs(level(b) - level(cur)) < Math.abs(level(a) - level(cur)) ? b : a));
@@ -1172,21 +1195,13 @@ function findClass(words, pattern) {
     const gap = Math.round((y - at.y) / pitch);
     if (gap && !steady) continue;
     const ngay = steady ? addDays(first, at.row + gap) : at.ngay;
-    const col = Math.round((w.x - colX) / width);
+    const col = colOf.get(w);
+    grid.push({ col, row: at.row + gap, x: w.x, y: w.y });
     byCode.set(w.text, (byCode.get(w.text) || new Set()).add(ngay));
     seen.set(ngay, (seen.get(ngay) || new Set()).add(col));
-    if (pattern.test(code(w)) && !found.has(`${ngay}/${col}`)) found.set(`${ngay}/${col}`, { ngay, x: w.x });
+    if (pattern.test(code(w)) && !found.has(`${ngay}/${col}`)) found.set(`${ngay}/${col}`, { ngay, col });
   }
 
-  const list = [...found.values()].map((f) => ({
-    ngay: f.ngay,
-    head: {
-      left: Math.max(0, Math.round(f.x - width / 2 + 8)),
-      top: Math.max(0, Math.round(dates[0].y + tilt * (f.x - colX) - pitch * (dates[0].row + 2.6))),
-      width: Math.round(width - 16),
-      height: Math.round(pitch * 2.05)
-    }
-  }));
   const all = dates.map((d) => (steady ? addDays(first, d.row) : d.ngay)).sort();
   // Ngày có ít ô hơn các ngày khác là ngày còn ô chưa đọc được
   const tu = all[0], den = all.at(-1);
@@ -1197,16 +1212,110 @@ function findClass(words, pattern) {
   for (const [name, days] of byCode) {
     const near = name.length === CLASS_NAME.length && [...name].filter((ch, i) => ch !== CLASS_NAME[i]).length === 1;
     const [d] = days;
-    if (near && days.size === 1 && !pattern.test(name) && !sot.includes(d) && !list.some((f) => f.ngay === d)) sot.push(d);
+    if (near && days.size === 1 && !pattern.test(name) && !sot.includes(d) && ![...found.values()].some((f) => f.ngay === d)) sot.push(d);
   }
-  return { list, tu, den, sot: sot.sort() };
+
+  // Ngày ở dòng đầu có thể không đọc được: lấy dòng nhỏ nhất trong mọi cột, đừng tin riêng cột ngày
+  const top = Math.min(0, ...grid.map((g) => g.row));
+  const heads = [...new Set(grid.map((g) => g.col))].sort((a, b) => a - b)
+    .map((col) => grid.filter((g) => g.col === col))
+    .filter((cells) => new Set(cells.map((g) => g.row)).size >= Math.max(2, dates.at(-1).row * 0.3))
+    .map((cells) => ({ col: cells[0].col, ...headCell(cells, top, pitch, width) }));
+  return { list: [...found.values()], heads, tu, den, sot: sot.sort() };
 }
 
-async function readRoster(file, pattern = CLASS_PATTERN, onProgress = () => {}) {
-  const [canvas] = await Promise.all([cleanPhoto(file), loadOcr()]);
+// Đường thẳng hợp nhất qua các điểm, trả về hàm tính giá trị
+function fitLine(points) {
+  const n = points.length;
+  const ma = points.reduce((t, p) => t + p[0], 0) / n, mb = points.reduce((t, p) => t + p[1], 0) / n;
+  const k = points.reduce((t, p) => t + (p[0] - ma) * (p[1] - mb), 0) / (points.reduce((t, p) => t + (p[0] - ma) ** 2, 0) || 1);
+  return (a) => mb + k * (a - ma);
+}
+
+// Ô tiêu đề nằm ngay trên dòng đầu của cột. Suy ra từ các ô bên dưới nên ảnh chéo vẫn đúng chỗ
+function headCell(cells, top, pitch, width) {
+  const yAt = fitLine(cells.map((g) => [g.row, g.y]));
+  const xAt = fitLine(cells.map((g) => [g.y, g.x]));
+  const step = yAt(top + 1) - yAt(top) || pitch;
+  const bottom = yAt(top) - step * 0.5;
+  return { x: xAt(bottom - step), bottom, step, width };
+}
+
+// Các vùng có thể là ô tiêu đề: ưu tiên theo đường kẻ, sau đó thử vài chiều cao thường gặp
+function headBoxes({ x, bottom, step, width }, { rules, w, h }) {
+  const from = Math.max(0, Math.round(x - width * 0.35)), to = Math.min(w, Math.round(x + width * 0.35));
+  const ruled = (y) => {
+    let n = 0;
+    for (let c = from; c < to; c += 3) {
+      for (let d = -5; d <= 5; d++) if (rules[(y + d) * w + c]) { n++; break; }
+    }
+    return n > ((to - from) / 3) * 0.6;
+  };
+  const search = (a, b) => {
+    for (let y = Math.round(a); y > b; y--) if (y > 5 && y < h - 6 && ruled(y)) return y;
+    return null;
+  };
+  const low = search(bottom + step * 0.3, bottom - step * 0.45);
+  const base = low ?? bottom;
+  const high = search(base - step * 0.7, base - step * 4);
+  const tops = [...(high ? [high - 4] : []), base - step * 2.2, base - step * 1.2, base - step * 3];
+  return tops.map((y) => Math.max(0, y)).filter((y) => base - y > 15).map((y) => ({
+    left: Math.max(0, x - width * 0.49), top: y, width: width * 0.98, height: base - y + 4
+  }));
+}
+
+// Cắt ô ra, phóng to và chừa lề trắng để bộ đọc chữ nhìn rõ hơn
+function cutCell(canvas, box) {
+  const k = Math.max(1, Math.min(3, 170 / (box.height / 2)));
+  const pad = 30;
+  const cut = Object.assign(document.createElement("canvas"), { width: Math.round(box.width * k) + pad * 2, height: Math.round(box.height * k) + pad * 2 });
+  const ctx = cut.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, cut.width, cut.height);
+  ctx.drawImage(canvas, box.left, box.top, box.width, box.height, pad, pad, box.width * k, box.height * k);
+  return cut;
+}
+
+const plainText = (t) => noAccent(t).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// Giống nhau bao nhiêu phần (0 tới 1). Số phải khớp hẳn, để "Cổng 1" không bị nhận thành "Cổng 2"
+function likeness(a, b) {
+  a = plainText(a);
+  b = plainText(b);
+  if (!a || !b || a.replace(/\D/g, "") !== b.replace(/\D/g, "")) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] !== b[j - 1]));
+    prev = cur;
+  }
+  return 1 - prev[b.length] / Math.max(a.length, b.length);
+}
+
+// Chọn nơi trực khớp nhất. Bỏ vết bẩn: chữ cái đứng một mình và tên lớp lọt vào từ dòng dưới
+function matchPlace(text, places) {
+  const words = text.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/)
+    .filter((t) => (t.length > 1 || /\d/.test(t)) && !/^B\d.*\d$/i.test(t));
+  const raw = words.join(" ");
+  // Thử cả từng đoạn chữ liền nhau, vì hai đầu có thể dính chữ thừa
+  let best = { noi: "", diem: 0 };
+  for (let i = 0; i < words.length; i++) {
+    for (let j = i + 1; j <= Math.min(words.length, i + 5); j++) {
+      for (const noi of places) {
+        const diem = likeness(words.slice(i, j).join(""), noi);
+        if (diem > best.diem) best = { noi, diem };
+      }
+    }
+  }
+  return { ...best, raw };
+}
+
+async function readRoster(file, pattern = CLASS_PATTERN, onProgress = () => {}, known = []) {
+  const [page] = await Promise.all([cleanPhoto(file), loadOcr()]);
+  const { canvas } = page;
   let pass = 0;
   const worker = await Tesseract.createWorker("vie", 1, {
-    logger: (m) => { if (m.status === "recognizing text") onProgress(Math.min(1, (pass + m.progress) / 2)); }
+    logger: (m) => { if (m.status === "recognizing text" && pass < 2) onProgress((pass + m.progress) / 2); }
   });
   try {
     const read = async (allow) => {
@@ -1219,32 +1328,39 @@ async function readRoster(file, pattern = CLASS_PATTERN, onProgress = () => {}) 
     pass = 1;
     words.push(...await read("0123456789BCKV/"));
     pass = 2;
-
-    // Đọc riêng ô tiêu đề của cột để biết nơi trực
-    await worker.setParameters({ tessedit_char_whitelist: "" });
     const result = findClass(words, pattern);
     if (!result) return null;
-    const places = new Map();
-    const list = [];
-    for (const { ngay, head } of result.list) {
-      const key = Math.round(head.left / 80);
-      if (!places.has(key)) {
-        const { data } = await worker.recognize(canvas, { rectangle: head });
-        places.set(key, placeName(data.text));
+
+    // Đọc riêng ô tiêu đề của từng cột để biết nơi trực
+    await worker.setParameters({ tessedit_char_whitelist: "" });
+    const places = [...new Set([...PLACES, ...known])];
+    const heads = [];
+    for (const head of result.heads) {
+      let best = { noi: "", diem: 0, raw: "" };
+      for (const box of headBoxes(head, page)) {
+        const { data } = await worker.recognize(cutCell(canvas, box));
+        const got = matchPlace(data.text, places);
+        if (got.diem > best.diem) best = got;
+        else if (!best.raw) best.raw = got.raw;
+        if (best.diem >= 0.8 || /^\p{L}{3,}\s\d+$/u.test(got.raw)) break;
       }
-      list.push({ ngay, noi: places.get(key) });
+      heads.push({ col: head.col, ...best, chac: best.diem >= 0.6 });
     }
-    return { ...result, list: list.sort((a, b) => a.ngay.localeCompare(b.ngay)) };
+
+    // Cột chưa đọc rõ: nếu các cột còn lại đúng thứ tự quen thuộc thì suy ra, và báo để xem lại
+    const inOrder = heads.length === PLACES.length && heads.some((c) => c.chac) && heads.every((c, i) => !c.chac || c.noi === PLACES[i]);
+    const list = result.list.map(({ ngay, col }) => {
+      const i = heads.findIndex((c) => c.col === col);
+      const c = heads[i];
+      if (c?.chac) return { ngay, noi: c.noi };
+      // Tên lạ nhưng đọc trọn vẹn (như "Cổng 1") thì giữ nguyên chữ trên ảnh, không đoán
+      const fresh = /^\p{L}{3,}(\s\p{L}+)*\s?\d+$/u.test(c?.raw || "");
+      return { ngay, noi: fresh ? c.raw : inOrder && c ? PLACES[i] : c?.raw || "", doan: true };
+    });
+    return { ...result, list: list.sort((a, b) => a.ngay.localeCompare(b.ngay)), cot: heads };
   } finally {
     await worker.terminate();
   }
-}
-
-// Bỏ vết bẩn (chữ cái đứng một mình), rồi so với các nơi trực đã biết
-function placeName(text) {
-  const words = text.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((t) => t.length > 1 || /\d/.test(t));
-  const plain = (t) => noAccent(t).toLowerCase().replace(/\s/g, "");
-  return PLACES.find((p) => plain(p) === plain(words.join(""))) || words.join(" ");
 }
 
 // --- Lịch trực của lớp và lượt của từng tiểu đội ---
@@ -1326,7 +1442,7 @@ $("duty-squad").addEventListener("change", async (e) => {
 
 function addDutyRow(d = { ngay: "", noi: "" }) {
   $("duty-rows").insertAdjacentHTML("beforeend", `
-    <div class="setup-row">
+    <div class="setup-row ${d.doan ? "doubt" : ""}">
       <input type="date" value="${escapeHtml(d.ngay)}" aria-label="Ngày trực" required />
       <input value="${escapeHtml(d.noi)}" list="places" placeholder="Nơi trực" aria-label="Nơi trực" required />
       <button type="button" class="icon-btn danger" data-drop aria-label="Xóa buổi này">${ICONS.trash}</button>
@@ -1375,7 +1491,8 @@ $("duty-file").addEventListener("change", async (e) => {
   $("duty-file").disabled = true;
   status("Đang chuẩn bị ảnh...");
   try {
-    const found = await readRoster(file, CLASS_PATTERN, (p) => status(`Đang đọc ảnh ${Math.round(p * 100)}%`));
+    const known = duty.ds.map((d) => d.noi).filter((noi) => noi && !/B\d\w*\d/i.test(noi)); // nơi bạn từng nhập tay
+    const found = await readRoster(file, CLASS_PATTERN, (p) => status(`Đang đọc ảnh ${Math.round(p * 100)}%`), known);
     if (!found) {
       status("Không đọc được bảng lịch. Chụp lại cho thẳng, đủ sáng, thấy rõ cả bảng rồi thử lại.");
       return;
@@ -1385,6 +1502,7 @@ $("duty-file").addEventListener("change", async (e) => {
     let note = found.list.length
       ? `Lịch từ ${span}, thấy ${found.list.length} buổi của ${CLASS_NAME}. So lại với ảnh rồi bấm Lưu.`
       : `Lịch từ ${span}, không thấy ${CLASS_NAME}. Nếu trong ảnh có, bấm “Thêm buổi” để nhập tay.`;
+    if (found.list.some((d) => d.doan)) note += " Nơi trực ở ô viền vàng đọc chưa rõ, xem lại giúp.";
     if (found.sot?.length) note += ` Có ô đọc chưa chắc ở ${found.sot.map(dayText).join("; ")}, xem ảnh và thêm buổi nếu là ${CLASS_NAME}.`;
     if (found.tu > addDays(duty.den, 1)) {
       note += ` Còn thiếu lịch từ ${dayText(addDays(duty.den, 1))} đến ${dayText(addDays(found.tu, -1))}, nên lượt có thể bị lệch.`;
@@ -1426,9 +1544,593 @@ $("duty-review").addEventListener("submit", async (e) => {
   }
 });
 
+/* --- Trực lễ ---
+ * thoi_gian_nghi: { id, tu, den, so_ngay, ten }            các đợt nghỉ
+ * cap_truc_le:    { id, dot, thu_tu, thanh_vien: [id...] } các nhóm ở lại trực, cùng "dot" là một lần chia
+ * phan_nghi_le:   { id, dot, id_tgn, id_ctl, thanh_vien, thay, tra, ... } mỗi đợt đã phân là một dòng
+ *   thay: [{ nghi, thay, bu }]  ai báo bận, ai trực thay, có phải trực bù không
+ *   tra:  [{ no, cho }]         lần này "no" trực bù vào chỗ của "cho"
+ * Nhóm được xoay lần lượt, hết nhóm cuối thì quay về nhóm đầu.
+ */
+let holiday = null; // dữ liệu đang hiển thị ở tab Trực lễ
+let holidaySeeding = null;
+let swapDraft = null;
+const holidayDraft = { pick: null, busy: new Set(), chosen: new Map(), makeUp: true };
+
+function resetHolidayDraft() {
+  holidayDraft.busy.clear();
+  holidayDraft.chosen.clear();
+  holidayDraft.makeUp = true;
+}
+
+// Chia nhóm đều nhau. Chia hết thì mỗi người đúng một nhóm. Không chia hết (như 5 người)
+// thì lấy nối tiếp vòng quanh danh sách, đủ số nhóm để ai cũng trực số lần bằng nhau.
+function splitGroups(ids, size) {
+  const n = ids.length;
+  if (!n) return [];
+  const k = Math.min(Math.max(1, size), n);
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  return Array.from({ length: n / gcd(n, k) }, (_, g) => Array.from({ length: k }, (_, i) => ids[(g * k + i) % n]));
+}
+
+// Đọc lại lịch sử để biết ai còn phải trực bù cho ai
+function holidayDebts(rows) {
+  const debts = [];
+  for (const r of rows) {
+    for (const t of r.tra || []) {
+      const i = debts.findIndex((d) => d.no === t.no && d.cho === t.cho);
+      if (i >= 0) debts.splice(i, 1);
+    }
+    for (const t of r.thay || []) if (t.bu) debts.push({ no: t.nghi, cho: t.thay });
+  }
+  return debts;
+}
+
+function planHoliday(group, debts, order, busy, chosen) {
+  const used = new Set();
+  const slots = group.map((member) => {
+    // Người từng được thay sẽ trực bù đúng lượt của người đã thay mình
+    const debt = debts.find((d) => d.cho === member && !used.has(d.no) && !group.includes(d.no) && order.includes(d.no));
+    if (debt) used.add(debt.no);
+    return { due: debt ? debt.no : member, debt };
+  });
+  const taken = new Set(slots.map((s) => s.due));
+  const free = (id) => order.includes(id) && !busy.has(id) && !taken.has(id);
+  const picked = new Map();
+  for (const { due } of slots) {
+    const sub = chosen.get(due);
+    if (busy.has(due) && sub && free(sub)) { picked.set(due, sub); taken.add(sub); }
+  }
+  const rows = slots.map((s) => {
+    if (!busy.has(s.due)) return { ...s, worker: s.due };
+    let worker = picked.get(s.due);
+    if (!worker) {
+      worker = order.find(free) ?? null;
+      if (worker) taken.add(worker);
+    }
+    return { ...s, worker };
+  });
+  return { rows, spare: order.filter(free) };
+}
+
+const shortDate = (ngay) => { const [, m, d] = ngay.split("-").map(Number); return `${d}/${m}`; };
+const periodText = (p) => `${p.tu === p.den ? shortDate(p.tu) : `${shortDate(p.tu)}-${shortDate(p.den)}`} (nghỉ ${String(p.so_ngay).padStart(2, "0")} ngày)`;
+
+const holidayStores = () => Promise.all(["thoi_gian_nghi", "cap_truc_le", "phan_nghi_le", "thanh_vien"].map(getAll));
+
+function saveGroups(groups) {
+  const dot = new Date().toISOString();
+  return saveTogether(["cap_truc_le"], (tx) => {
+    const store = tx.objectStore("cap_truc_le");
+    store.clear();
+    groups.forEach((thanh_vien, thu_tu) => store.put({ dot, thu_tu, thanh_vien }));
+  });
+}
+
+function seedHoliday() {
+  holidaySeeding ??= (async () => {
+    const [, groups, , members] = await holidayStores();
+    if (groups.length || !members.length) return;
+    await saveGroups(splitGroups(members.map((m) => m.id).sort((a, b) => a - b), 4));
+  })().finally(() => { holidaySeeding = null; });
+  return holidaySeeding;
+}
+
+async function renderHoliday() {
+  const [periods, groups, rows, members] = await holidayStores();
+  members.sort((a, b) => a.id - b.id);
+  groups.sort((a, b) => a.thu_tu - b.thu_tu);
+  periods.sort((a, b) => a.tu.localeCompare(b.tu));
+  rows.sort((a, b) => a.id - b.id);
+
+  const count = Object.fromEntries(members.map((m) => [m.id, 0]));
+  rows.forEach((r) => r.thanh_vien.forEach((id) => { if (id in count) count[id]++; }));
+  const done = groups.length ? rows.filter((r) => r.dot === groups[0].dot).length : 0;
+  const waiting = periods.filter((p) => !rows.some((r) => r.id_tgn === p.id));
+
+  const pick = $("h-pick");
+  if (!waiting.some((p) => p.id === holidayDraft.pick)) {
+    holidayDraft.pick = waiting[0]?.id ?? null;
+    resetHolidayDraft();
+  }
+  pick.innerHTML = waiting.map((p) =>
+    `<option value="${escapeHtml(p.id)}">${escapeHtml(periodText(p))}${p.ten ? ` ${escapeHtml(p.ten)}` : ""}</option>`).join("")
+    || `<option value="">Chưa có đợt nghỉ nào</option>`;
+  if (holidayDraft.pick) pick.value = holidayDraft.pick;
+  pick.disabled = !waiting.length;
+  $("h-edit").hidden = !waiting.length;
+
+  for (const id of [...holidayDraft.busy]) if (!(id in count)) holidayDraft.busy.delete(id);
+  holiday = {
+    waiting, groups, rows, members, count, done,
+    names: Object.fromEntries(members.map((m) => [m.id, m.ten_thanh_vien])),
+    short: shortNames(members),
+    index: groups.length ? done % groups.length : 0,
+    debts: holidayDebts(rows)
+  };
+  renderHolidayPlan();
+  renderHolidayList();
+}
+
+// Người của nhóm sắp trực, trừ ai đã có người trực bù giúp
+function nextInLine(i) {
+  const { groups, debts } = holiday;
+  return (groups[i]?.thanh_vien || []).filter((id) => !debts.some((d) => d.cho === id));
+}
+
+function subOptions(ids, selected, next) {
+  const part = (label, list) => (list.length ? `<optgroup label="${label}">${list.map((id) =>
+    `<option value="${id}" ${id === selected ? "selected" : ""}>${escapeHtml(holiday.names[id])}</option>`).join("")}</optgroup>` : "");
+  return part("Trực đợt sau (nên chọn)", ids.filter((id) => next.has(id))) + part("Người khác", ids.filter((id) => !next.has(id)));
+}
+
+function renderHolidayPlan() {
+  const { groups, index, done, debts, names, short, members, count, rows, waiting } = holiday;
+  const group = groups[index];
+  const period = holiday.period = waiting.find((p) => p.id === holidayDraft.pick);
+  const last = new Set(rows.at(-1)?.thanh_vien || []);
+  // Ưu tiên người thay thuộc nhóm trực đợt sau: khi đó người bận có tên ngay ở đợt sau, người thay được loại ra
+  const next = new Set(nextInLine((index + 1) % (groups.length || 1)));
+  const order = members.map((m) => m.id).sort((a, b) => next.has(b) - next.has(a) || last.has(a) - last.has(b) || count[a] - count[b] || a - b);
+  const plan = holiday.plan = group ? planHoliday(group.thanh_vien, debts, order, holidayDraft.busy, holidayDraft.chosen) : { rows: [], spare: [] };
+  const name = (id) => escapeHtml(names[id] || "Người đã xóa");
+  const face = (id) => escapeHtml(short[id] || "?");
+
+  $("holiday-title").textContent = group
+    ? `Vòng ${Math.floor(done / groups.length) + 1}, nhóm ${index + 1}/${groups.length} (${group.thanh_vien.length} người)`
+    : "Chưa có nhóm trực";
+  $("holiday-plan").innerHTML = plan.rows.map((r, i) => {
+    if (r.worker === r.due) {
+      return `
+        <li class="plan-row" style="--i:${i}">
+          <span class="avatar">${face(r.due)}</span>
+          <div class="card-body"><strong>${name(r.due)}</strong>${r.debt ? `<div class="meta">Trực bù cho ${name(r.debt.cho)}</div>` : ""}</div>
+          <button type="button" class="busy-btn" data-busy="${r.due}">Báo bận</button>
+        </li>`;
+    }
+    const options = subOptions(order.filter((id) => id === r.worker || plan.spare.includes(id)), r.worker, next);
+    return `
+      <li class="plan-row swapped" style="--i:${i}">
+        <span class="avatar">${r.worker ? face(r.worker) : "?"}</span>
+        <div class="card-body">
+          <div class="meta"><s>${name(r.due)}</s> bận, người thay:</div>
+          ${r.worker ? `<select data-sub="${r.due}" aria-label="Người thay ${name(r.due)}">${options}</select>` : `<strong class="warn">Hết người rảnh</strong>`}
+        </div>
+        <button type="button" class="busy-btn on" data-busy="${r.due}">Hết bận</button>
+      </li>`;
+  }).join("");
+  $("h-makeup-row").hidden = !plan.rows.some((r) => r.worker !== r.due);
+  $("h-makeup").checked = holidayDraft.makeUp;
+
+  const inGroups = new Set(groups.flatMap((g) => g.thanh_vien));
+  let problem = "";
+  let block = true;
+  if (!group) problem = "Bấm “Nhóm trực” để chia nhóm.";
+  else if ([...inGroups].some((id) => !(id in names))) problem = "Có người trong nhóm đã bị xóa. Bấm “Nhóm trực” để chia lại.";
+  else if (plan.rows.some((r) => !r.worker)) problem = "Không đủ người rảnh để thay.";
+  else if (!period) problem = "Thêm một đợt nghỉ để phân trực.";
+  else {
+    block = false;
+    if (members.some((m) => !inGroups.has(m.id))) problem = "Có người mới chưa nằm trong nhóm nào. Bấm “Nhóm trực” để chia lại.";
+  }
+  $("holiday-problem").textContent = problem;
+  $("h-submit").disabled = block;
+}
+
+function toggleHolidayBusy(id) {
+  if (holidayDraft.busy.has(id)) {
+    holidayDraft.busy.delete(id);
+    holidayDraft.chosen.delete(id);
+  } else holidayDraft.busy.add(id);
+  renderHolidayPlan();
+}
+$("holiday-plan").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-busy]");
+  if (btn) toggleHolidayBusy(Number(btn.dataset.busy));
+});
+$("holiday-plan").addEventListener("change", (e) => {
+  if (!e.target.dataset.sub) return;
+  holidayDraft.chosen.set(Number(e.target.dataset.sub), Number(e.target.value));
+  renderHolidayPlan();
+});
+$("h-makeup").addEventListener("change", (e) => { holidayDraft.makeUp = e.target.checked; });
+$("h-pick").addEventListener("change", (e) => {
+  holidayDraft.pick = Number(e.target.value);
+  resetHolidayDraft();
+  renderHolidayPlan();
+});
+
+$("holiday-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (saving || $("h-submit").disabled) return;
+  saving = true;
+  try {
+    const { period, plan, groups, index } = holiday;
+    await saveTogether(["phan_nghi_le"], (tx) => tx.objectStore("phan_nghi_le").put({
+      dot: groups[index].dot, id_tgn: period.id, id_ctl: groups[index].id, nhom: index + 1,
+      // Lưu kèm ngày nghỉ để lịch sử không đổi khi sửa hoặc xóa đợt nghỉ
+      tu: period.tu, den: period.den, so_ngay: period.so_ngay, ten: period.ten,
+      thanh_vien: plan.rows.map((r) => r.worker),
+      thay: plan.rows.filter((r) => r.worker !== r.due).map((r) => ({ nghi: r.due, thay: r.worker, bu: holidayDraft.makeUp })),
+      tra: plan.rows.filter((r) => r.debt).map((r) => ({ no: r.debt.no, cho: r.debt.cho })),
+      created_at: new Date().toISOString()
+    }));
+    holidayDraft.pick = null;
+    await renderHoliday();
+    toast(`Đã phân ${plan.rows.length} người trực ${periodText(period)}.`);
+  } catch (err) {
+    toast(`Chưa lưu được: ${err.message}`, "error");
+  } finally {
+    saving = false;
+  }
+});
+
+function renderHolidayList() {
+  const { rows, names } = holiday;
+  const name = (id) => escapeHtml(names[id] || "Người đã xóa");
+  $("h-export").hidden = !rows.length;
+  $("holiday-list").innerHTML = [...rows].reverse().map((r, i) => {
+    const people = r.thanh_vien.map((id) => {
+      const swap = r.thay.find((t) => t.thay === id);
+      return `<li class="${swap ? "swapped" : ""}">${name(id)}${swap ? ` <small>thay ${name(swap.nghi)}</small>` : ""}</li>`;
+    }).join("");
+    return `
+      <div class="card history" style="--i:${i}">
+        <div class="card-body">
+          <strong>${escapeHtml(periodText(r))}</strong>
+          <div class="meta">${r.ten ? `${escapeHtml(r.ten)} · ` : ""}nhóm ${r.nhom} · ${r.thanh_vien.length} người</div>
+          <ul class="people">${people}</ul>
+        </div>
+        <div class="card-tools">
+          <button type="button" class="busy-btn" data-swap="${r.id}">Đổi người</button>
+          ${i === 0 ? `<button type="button" class="busy-btn on" data-undo-holiday>Hoàn tác</button>` : ""}
+        </div>
+      </div>`;
+  }).join("") || `<p class="empty">Chưa phân đợt nào. Thêm đợt nghỉ rồi bấm “Phân trực lễ”.</p>`;
+}
+
+$("holiday-list").addEventListener("click", async (e) => {
+  const swap = e.target.closest("[data-swap]");
+  if (swap) openSwap(holiday.rows.find((r) => r.id === Number(swap.dataset.swap)));
+  if (!e.target.closest("[data-undo-holiday]")) return;
+  const last = holiday.rows.at(-1);
+  if (!(await askConfirm("Hoàn tác đợt vừa phân?", `Bỏ danh sách trực ${periodText(last)}. Nhóm này sẽ trực ở lần phân kế tiếp.`, "Hoàn tác"))) return;
+  await saveTogether(["phan_nghi_le"], (tx) => tx.objectStore("phan_nghi_le").delete(last.id));
+  await renderHoliday();
+  toast("Đã hoàn tác.");
+});
+
+document.querySelectorAll("#tab-holiday [data-close]").forEach((b) =>
+  b.addEventListener("click", () => b.closest("dialog").close()));
+
+// --- Đổi người sau khi đã phân (báo bận đột xuất) ---
+function openSwap(row) {
+  swapDraft = { row, now: [...row.thanh_vien] };
+  $("swap-title").textContent = `Đổi người trực ${periodText(row)}`;
+  $("swap-makeup").checked = true;
+  renderSwap();
+  $("swap-dialog").showModal();
+}
+function renderSwap() {
+  const { row, now } = swapDraft;
+  const { members, short, index } = holiday;
+  const next = new Set(nextInLine(index));
+  $("swap-rows").innerHTML = now.map((id, i) => {
+    const own = id in holiday.names ? `<option value="${id}" selected>${escapeHtml(holiday.names[id])}</option>` : "";
+    const options = own + subOptions(members.map((m) => m.id).filter((m) => !now.includes(m)), null, next);
+    const old = row.thanh_vien[i];
+    return `<label><strong>${escapeHtml(short[old] || "Đã xóa")}</strong><select data-slot="${i}">${id in short ? "" : `<option value="${id}" selected>Người đã xóa</option>`}${options}</select></label>`;
+  }).join("");
+}
+$("swap-rows").addEventListener("change", (e) => {
+  swapDraft.now[Number(e.target.dataset.slot)] = Number(e.target.value);
+  renderSwap();
+});
+$("swap-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { row, now } = swapDraft;
+  const bu = $("swap-makeup").checked;
+  const slots = row.thanh_vien.map((old, i) => ({ old, now: now[i], was: row.thay.find((t) => t.thay === old) }));
+  const thay = slots.flatMap(({ old, now: id, was }) => {
+    if (id === old) return was ? [was] : [];
+    const nghi = was ? was.nghi : old; // người bị thay ban đầu, dù đã đổi qua mấy lần
+    return id === nghi ? [] : [{ nghi, thay: id, bu: was ? was.bu : bu }];
+  });
+  try {
+    await putItem("phan_nghi_le", { ...row, thanh_vien: now, thay });
+    $("swap-dialog").close();
+    await renderHoliday();
+    toast("Đã đổi người trực.");
+  } catch (err) {
+    toast(`Chưa lưu được: ${err.message}`, "error");
+  }
+});
+
+// --- Đợt nghỉ ---
+let periodId = null;
+function openPeriod(p) {
+  periodId = p?.id ?? null;
+  $("period-title").textContent = p ? "Sửa đợt nghỉ" : "Thêm đợt nghỉ";
+  $("p-from").value = p?.tu || "";
+  $("p-to").value = p?.den || "";
+  $("p-days").value = p?.so_ngay || "";
+  $("p-name").value = p?.ten || "";
+  $("period-delete").hidden = !p;
+  $("period-problem").textContent = "";
+  $("period-dialog").showModal();
+}
+$("h-add").addEventListener("click", () => openPeriod());
+$("h-edit").addEventListener("click", () => openPeriod(holiday.period));
+// Tự tính số ngày theo khoảng ngày, sau đó vẫn sửa tay được
+["p-from", "p-to"].forEach((id) => $(id).addEventListener("change", () => {
+  if (id === "p-from" && $("p-from").value && (!$("p-to").value || $("p-to").value < $("p-from").value)) $("p-to").value = $("p-from").value;
+  const [tu, den] = [$("p-from").value, $("p-to").value];
+  if (tu && den >= tu) $("p-days").value = Math.round((dayOf(den) - dayOf(tu)) / 86400000) + 1;
+}));
+$("period-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const [tu, den] = [$("p-from").value, $("p-to").value];
+  if (den < tu) { $("period-problem").textContent = "Ngày kết thúc đang trước ngày bắt đầu."; return; }
+  const id = await putItem("thoi_gian_nghi", {
+    ...(periodId ? { id: periodId } : {}), tu, den, so_ngay: Number($("p-days").value), ten: $("p-name").value.trim()
+  });
+  $("period-dialog").close();
+  if (holidayDraft.pick !== id) resetHolidayDraft();
+  holidayDraft.pick = id;
+  await renderHoliday();
+  toast("Đã lưu đợt nghỉ.");
+});
+$("period-delete").addEventListener("click", async () => {
+  await deleteItem("thoi_gian_nghi", periodId);
+  $("period-dialog").close();
+  await renderHoliday();
+  toast("Đã xóa đợt nghỉ.");
+});
+
+// --- Nhóm trực ---
+const groupSize = () => Math.min(holiday.members.length, Math.max(1, Math.floor(Number($("group-size").value)) || 1));
+function renderSize() {
+  const n = holiday.members.length;
+  const size = groupSize();
+  const count = splitGroups(holiday.members, size).length;
+  $("size-presets").innerHTML = [30, 50].map((p) => {
+    const k = Math.max(1, Math.round((n * p) / 100));
+    return `<button type="button" data-size="${k}" aria-pressed="${k === size}">${p}% (${k} người)</button>`;
+  }).join("");
+  $("size-note").textContent = n % size
+    ? `${n} người không chia hết cho ${size}, nên có ${count} nhóm gối nhau. Sau ${count} đợt thì ai cũng trực ${size * count / n} lần.`
+    : `${count} nhóm, không ai trùng. Sau ${count} đợt thì hết một vòng.`;
+}
+function renderGroups() {
+  const { groups, members, index } = holiday;
+  const even = new Set(groups.flatMap((g) => g.thanh_vien)).size === groups.flatMap((g) => g.thanh_vien).length;
+  $("group-rows").innerHTML = groups.map((g, i) => `
+    <div class="group-box ${i === index ? "next" : ""}" style="--i:${i}">
+      <strong>Nhóm ${i + 1}</strong>${i === index ? ` <span class="meta">trực lần tới</span>` : ""}
+      <div>${g.thanh_vien.map((id, k) => `<select data-group="${i}" data-slot="${k}" aria-label="Nhóm ${i + 1}, người ${k + 1}" ${even ? "" : "disabled"}>${
+        members.some((m) => m.id === id) ? "" : `<option selected>Đã xóa</option>`}${
+        members.map((m) => `<option value="${m.id}" ${m.id === id ? "selected" : ""}>${escapeHtml(holiday.short[m.id])}</option>`).join("")}</select>`).join("")}</div>
+    </div>`).join("");
+}
+$("h-groups").addEventListener("click", () => {
+  $("group-size").value = holiday.groups[0]?.thanh_vien.length || 4;
+  renderSize();
+  renderGroups();
+  $("group-dialog").showModal();
+});
+$("group-size").addEventListener("input", renderSize);
+$("group-size").addEventListener("change", () => { $("group-size").value = groupSize(); renderSize(); });
+$("group-dialog").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button");
+  if (!btn) return;
+  if (btn.dataset.size || btn.dataset.sizeStep) {
+    const size = btn.dataset.size ? Number(btn.dataset.size) : groupSize() + Number(btn.dataset.sizeStep);
+    $("group-size").value = Math.min(holiday.members.length, Math.max(1, size));
+    renderSize();
+  }
+  if (!btn.dataset.split) return;
+  if (holiday.index && !(await askConfirm("Chia lại nhóm?", "Vòng đang chạy dừng ở đây. Ai trực ít hơn sẽ được xếp vào nhóm trước.", "Chia lại"))) return;
+  const { members, count } = holiday;
+  let ids = members.map((m) => m.id);
+  if (btn.dataset.split === "random") {
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+  }
+  // Đổi cỡ nhóm giữa chừng vẫn công bằng: người trực ít lần hơn đứng trước
+  ids = ids.map((id, i) => ({ id, i })).sort((a, b) => count[a.id] - count[b.id] || a.i - b.i).map((x) => x.id);
+  await saveGroups(splitGroups(ids, groupSize()));
+  resetHolidayDraft();
+  await renderHoliday();
+  renderSize();
+  renderGroups();
+  toast(`Đã chia ${holiday.groups.length} nhóm.`);
+});
+// Chọn người đang ở nhóm khác thì hai người đổi chỗ cho nhau, nên không bao giờ bị trùng
+$("group-rows").addEventListener("change", async (e) => {
+  const { group, slot } = e.target.dataset;
+  const list = holiday.groups.map((g) => ({ ...g, thanh_vien: [...g.thanh_vien] }));
+  const next = Number(e.target.value);
+  const old = list[group].thanh_vien[slot];
+  for (const g of list) g.thanh_vien = g.thanh_vien.map((id) => (id === next ? old : id));
+  list[group].thanh_vien[slot] = next;
+  await saveTogether(["cap_truc_le"], (tx) => list.forEach((g) => tx.objectStore("cap_truc_le").put(g)));
+  resetHolidayDraft();
+  await renderHoliday();
+  renderGroups();
+});
+
+// --- Xuất bảng ra Word hoặc ảnh ---
+const EXPORT_TITLE = "PHÂN CÔNG TRỰC LỄ";
+const EXPORT_HEAD = ["Ngày nghỉ lễ", "Danh sách người trực"];
+
+function exportRows() {
+  const ids = [...$("export-picks").querySelectorAll("input:checked")].map((x) => Number(x.value));
+  return holiday.rows.filter((r) => ids.includes(r.id)).sort((a, b) => a.tu.localeCompare(b.tu))
+    .map((r) => ({ ngay: periodText(r), nguoi: r.thanh_vien.map((id, i) => `${i + 1}. ${holiday.names[id] || "Người đã xóa"}`) }));
+}
+function renderExport() {
+  const rows = exportRows();
+  $("export-table").innerHTML = `<table><caption>${EXPORT_TITLE}</caption>
+    <tr>${EXPORT_HEAD.map((h) => `<th>${h}</th>`).join("")}</tr>
+    ${rows.map((r) => `<tr><td>${escapeHtml(r.ngay)}</td><td>${r.nguoi.map(escapeHtml).join("<br>")}</td></tr>`).join("")}</table>`;
+  $("export-word").disabled = $("export-image").disabled = !rows.length;
+}
+$("h-export").addEventListener("click", () => {
+  const today = localDate(new Date());
+  const ahead = holiday.rows.filter((r) => r.den >= today);
+  const on = new Set((ahead.length ? ahead : holiday.rows.slice(-1)).map((r) => r.id));
+  $("export-picks").innerHTML = [...holiday.rows].sort((a, b) => a.tu.localeCompare(b.tu)).map((r) =>
+    `<label><input type="checkbox" value="${r.id}" ${on.has(r.id) ? "checked" : ""} />${escapeHtml(periodText(r))} ${escapeHtml(r.ten || "")}</label>`).join("");
+  renderExport();
+  $("export-dialog").showModal();
+});
+$("export-picks").addEventListener("change", renderExport);
+
+// Điện thoại thì mở bảng chia sẻ (lưu vào Ảnh, Tệp, gửi Zalo), máy tính thì tải file về
+async function giveFile(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (err) {
+      if (err.name === "AbortError") return;
+    }
+  }
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const exportName = (ext) => `phan-truc-le-${localDate(new Date())}.${ext}`;
+
+$("export-word").addEventListener("click", async () => {
+  try {
+    await giveFile(makeDocx(exportRows()), exportName("docx"));
+  } catch (err) { toast(`Chưa xuất được: ${err.message}`, "error"); }
+});
+$("export-image").addEventListener("click", async () => {
+  try {
+    const canvas = drawTable(exportRows());
+    const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+    await giveFile(blob, exportName("png"));
+  } catch (err) { toast(`Chưa xuất được: ${err.message}`, "error"); }
+});
+
+function drawTable(rows) {
+  const W = 1240, pad = 60, left = 480, line = 50, cell = 28;
+  const font = (bold) => `${bold ? "bold " : ""}34px "Times New Roman", Times, serif`;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  const wrap = (text, width) => {
+    ctx.font = font(false);
+    const out = [""];
+    for (const word of text.split(" ")) {
+      const next = out.at(-1) ? `${out.at(-1)} ${word}` : word;
+      if (ctx.measureText(next).width > width && out.at(-1)) out.push(word);
+      else out[out.length - 1] = next;
+    }
+    return out;
+  };
+  const body = rows.map((r) => {
+    const a = wrap(r.ngay, left - 40), b = r.nguoi.flatMap((t) => wrap(t, W - pad * 2 - left - 48));
+    return { a, b, h: Math.max(a.length, b.length) * line + cell * 2 };
+  });
+  const head = line + cell;
+  canvas.width = W;
+  canvas.height = pad + 80 + head + body.reduce((t, r) => t + r.h, 0) + pad;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, W, canvas.height);
+  ctx.fillStyle = ctx.strokeStyle = "#000";
+  ctx.lineWidth = 2;
+  ctx.textBaseline = "middle";
+  const center = (text, x, y) => { ctx.textAlign = "center"; ctx.fillText(text, x, y); };
+  ctx.font = font(true).replace("34px", "42px");
+  center(EXPORT_TITLE, W / 2, pad + 24);
+  let y = pad + 80;
+  const box = (h) => {
+    ctx.strokeRect(pad, y, left, h);
+    ctx.strokeRect(pad + left, y, W - pad * 2 - left, h);
+  };
+  box(head);
+  ctx.font = font(true);
+  center(EXPORT_HEAD[0], pad + left / 2, y + head / 2);
+  center(EXPORT_HEAD[1], pad + left + (W - pad * 2 - left) / 2, y + head / 2);
+  y += head;
+  ctx.font = font(false);
+  for (const r of body) {
+    box(r.h);
+    r.a.forEach((t, i) => center(t, pad + left / 2, y + r.h / 2 + (i - (r.a.length - 1) / 2) * line));
+    ctx.textAlign = "left";
+    r.b.forEach((t, i) => ctx.fillText(t, pad + left + 24, y + r.h / 2 + (i - (r.b.length - 1) / 2) * line));
+    y += r.h;
+  }
+  return canvas;
+}
+
+function makeDocx(rows) {
+  const para = (text, { bold, center, size = 28 } = {}) => `<w:p><w:pPr><w:spacing w:before="40" w:after="40"/>${center ? '<w:jc w:val="center"/>' : ""}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>${bold ? "<w:b/>" : ""}<w:sz w:val="${size}"/></w:rPr><w:t xml:space="preserve">${escapeHtml(text)}</w:t></w:r></w:p>`;
+  const cell = (width, content) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${content}</w:tc>`;
+  const row = (a, b, head) => `<w:tr><w:trPr><w:cantSplit/>${head ? "<w:tblHeader/>" : ""}</w:trPr>${cell(3700, a)}${cell(5300, b)}</w:tr>`;
+  const borders = ["top", "left", "bottom", "right", "insideH", "insideV"].map((s) => `<w:${s} w:val="single" w:sz="6" w:space="0" w:color="000000"/>`).join("");
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const table = `<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>${borders}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3700"/><w:gridCol w:w="5300"/></w:tblGrid>`
+    + row(para(EXPORT_HEAD[0], { bold: true, center: true }), para(EXPORT_HEAD[1], { bold: true, center: true }), true)
+    + rows.map((r) => row(para(r.ngay, { center: true }), r.nguoi.map((t) => para(t)).join(""))).join("") + "</w:tbl>";
+  return zipFiles({
+    "[Content_Types].xml": `${xml}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    "_rels/.rels": `${xml}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/document.xml": `${xml}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${para(EXPORT_TITLE, { bold: true, center: true, size: 32 })}${para("")}${table}${para("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1701" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>`
+  }, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+}
+
+// File .docx là một file zip. Ghi không nén nên không cần thêm thư viện, dùng được khi mất mạng
+function zipFiles(files, type) {
+  const crc32 = (data) => {
+    let c = -1;
+    for (const b of data) { c ^= b; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0); }
+    return ~c >>> 0;
+  };
+  const le = (...pairs) => new Uint8Array(pairs.flatMap(([v, n]) => Array.from({ length: n }, (_, i) => Math.floor(v / 256 ** i) % 256)));
+  const body = [], list = [];
+  let at = 0;
+  for (const [path, text] of Object.entries(files)) {
+    const name = new TextEncoder().encode(path), data = new TextEncoder().encode(text);
+    // phiên bản, cờ, không nén, giờ, ngày (01/01/2026), crc, cỡ nén, cỡ gốc, độ dài tên, phần thêm
+    const info = [[20, 2], [2048, 2], [0, 2], [0, 2], [23585, 2], [crc32(data), 4], [data.length, 4], [data.length, 4], [name.length, 2], [0, 2]];
+    body.push(le([0x04034b50, 4], ...info), name, data);
+    list.push(le([0x02014b50, 4], [20, 2], ...info, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]), name);
+    at += 30 + name.length + data.length;
+  }
+  const size = list.reduce((t, x) => t + x.length, 0), n = Object.keys(files).length;
+  return new Blob([...body, ...list, le([0x06054b50, 4], [0, 2], [0, 2], [n, 2], [n, 2], [size, 4], [at, 4], [0, 2])], { type });
+}
+
 async function refreshAll() {
   await seedGuard();
-  await Promise.all([renderMembers(), renderTasks(), renderAssignments(), renderGuard(), renderDuty()]);
+  await seedHoliday();
+  await Promise.all([renderMembers(), renderTasks(), renderAssignments(), renderGuard(), renderDuty(), renderHoliday()]);
 }
 
 

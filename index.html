@@ -63,6 +63,10 @@
       </svg>
       Trực gác
     </button>
+    <button class="tab" data-tab="holiday" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4M6 5h12l-3 4 3 4H6"/></svg>
+      Trực lễ
+    </button>
     <button class="tab" data-tab="members" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="9" cy="8" r="3.5" />
@@ -199,6 +203,104 @@
       </dialog>
     </section>
 
+
+    <!-- TRỰC LỄ -->
+    <section id="tab-holiday" class="panel">
+      <form id="holiday-form" class="sheet">
+        <div class="field">
+          <label for="h-pick">Đợt nghỉ lễ</label>
+          <select id="h-pick"></select>
+        </div>
+        <div class="form-actions">
+          <button type="button" id="h-add" class="secondary">Thêm đợt nghỉ</button>
+          <button type="button" id="h-edit" class="secondary">Sửa đợt này</button>
+        </div>
+        <h2 id="holiday-title"></h2>
+        <ol id="holiday-plan" class="plan"></ol>
+        <p id="holiday-problem" class="problem" role="status"></p>
+        <label class="check" id="h-makeup-row" hidden>
+          <input type="checkbox" id="h-makeup" class="switch" checked />
+          <span>Người bận trực bù vào lượt của người thay<small>Tắt nếu muốn miễn lần trực này cho họ</small></span>
+        </label>
+        <div class="form-actions">
+          <button type="submit" id="h-submit" class="primary">Phân trực lễ</button>
+          <button type="button" id="h-groups" class="secondary">Nhóm trực</button>
+        </div>
+      </form>
+
+      <div class="list-head">
+        <h2 class="list-title">Đã phân trực lễ</h2>
+        <button type="button" id="h-export" class="secondary">Xuất bảng</button>
+      </div>
+      <div id="holiday-list" class="cards"></div>
+
+      <dialog id="period-dialog" class="dialog" aria-labelledby="period-title">
+        <form id="period-form" class="dialog-form">
+          <h2 id="period-title">Thêm đợt nghỉ</h2>
+          <label class="field"><span>Nghỉ từ ngày</span><input type="date" id="p-from" required /></label>
+          <label class="field"><span>Đến ngày</span><input type="date" id="p-to" required /></label>
+          <label class="field"><span>Số ngày nghỉ</span><input type="number" inputmode="numeric" id="p-days" min="1" max="60" required /></label>
+          <label class="field"><span>Tên dịp lễ (không bắt buộc)</span><input id="p-name" placeholder="Ví dụ: Giải phóng miền Nam" autocomplete="off" /></label>
+          <p id="period-problem" class="problem" role="alert"></p>
+          <div class="form-actions">
+            <button type="button" class="secondary" data-close>Đóng</button>
+            <button type="button" id="period-delete" class="busy-btn" hidden>Xóa</button>
+            <button type="submit" class="primary">Lưu</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="group-dialog" class="dialog" aria-labelledby="group-title">
+        <div class="dialog-form">
+          <h2 id="group-title">Nhóm trực lễ</h2>
+          <div class="field">
+            <span>Số người ở lại trực mỗi đợt</span>
+            <div id="size-presets" class="segments"></div>
+            <div class="stepper">
+              <button type="button" data-size-step="-1" aria-label="Bớt một người">−</button>
+              <input id="group-size" type="number" inputmode="numeric" min="1" aria-label="Số người mỗi nhóm" />
+              <button type="button" data-size-step="1" aria-label="Thêm một người">+</button>
+            </div>
+            <p id="size-note" class="meta"></p>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="primary" data-split="list">Chia theo danh sách</button>
+            <button type="button" class="secondary" data-split="random">Chia ngẫu nhiên</button>
+          </div>
+          <div id="group-rows" class="group-rows"></div>
+          <button type="button" class="secondary" data-close>Đóng</button>
+        </div>
+      </dialog>
+
+      <dialog id="swap-dialog" class="dialog" aria-labelledby="swap-title">
+        <form id="swap-form" class="dialog-form">
+          <h2 id="swap-title">Đổi người trực</h2>
+          <p class="meta">Chọn người khác ở dòng của người báo bận.</p>
+          <div id="swap-rows" class="group-rows"></div>
+          <label class="check">
+            <input type="checkbox" id="swap-makeup" class="switch" checked />
+            <span>Người bận trực bù vào lượt của người thay</span>
+          </label>
+          <div class="form-actions">
+            <button type="button" class="secondary" data-close>Đóng</button>
+            <button type="submit" class="primary">Lưu</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="export-dialog" class="dialog wide" aria-labelledby="export-title">
+        <div class="dialog-form">
+          <h2 id="export-title">Bảng trực lễ</h2>
+          <div id="export-picks" class="export-picks"></div>
+          <div id="export-table" class="paper"></div>
+          <div class="form-actions">
+            <button type="button" id="export-word" class="primary">Xuất Word</button>
+            <button type="button" id="export-image" class="primary">Lưu ảnh</button>
+            <button type="button" class="secondary" data-close>Đóng</button>
+          </div>
+        </div>
+      </dialog>
+    </section>
 
     <!-- CÔNG VIỆC -->
     <section id="tab-tasks" class="panel">
