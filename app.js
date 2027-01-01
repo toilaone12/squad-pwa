@@ -1410,6 +1410,7 @@ async function renderDuty() {
   duty = await loadDuty();
   const turns = squadTurns(duty);
   const news = dutyNews(turns);
+  renderDutyRemind(turns);
   const today = localDate(new Date());
   $("duty-news").classList.toggle("on", news.on);
   $("duty-title").textContent = news.title;
@@ -1431,6 +1432,42 @@ async function renderDuty() {
       `<option value="${i + 1}" ${i + 1 === at.tieu_doi ? "selected" : ""}>Tiểu đội ${i + 1}</option>`).join("");
   }
 }
+
+// --- Nhắc buổi trực của tiểu đội mình qua lịch điện thoại ---
+// truoc: số ngày trước buổi trực, gio: giờ báo. Muốn đổi giờ nhắc thì sửa ở đây
+const DUTY_REMINDERS = [{ truoc: 2, gio: "07:00" }];
+let dutyReminders = [];
+
+const calTime = (d) => d.toISOString().replace(/[-:]|\.\d+/g, "");
+
+function renderDutyRemind(turns) {
+  dutyReminders = turns.filter((t) => t.tieu_doi === MY_SQUAD).flatMap((t) => DUTY_REMINDERS.map(({ truoc, gio }) => {
+    const start = new Date(`${addDays(t.ngay, -truoc)}T${gio}`);
+    return {
+      start, end: new Date(start.getTime() + 15 * 60000),
+      id: `${t.ngay}-${truoc}-${gio.replace(":", "")}-${encodeURIComponent(t.noi)}`,
+      ten: `Tiểu đội ${MY_SQUAD} trực ${dayText(t.ngay)} tại ${t.noi}`
+    };
+  })).filter((r) => r.start > new Date()).sort((a, b) => a.start - b.start);
+  $("duty-remind").hidden = !dutyReminders.length;
+  const next = dutyReminders[0];
+  if (next) $("duty-google").href = `https://calendar.google.com/calendar/render?${new URLSearchParams({
+    action: "TEMPLATE", text: next.ten, dates: `${calTime(next.start)}/${calTime(next.end)}`
+  })}`;
+}
+
+$("duty-remind-add").addEventListener("click", async () => {
+  const text = (s) => s.replace(/[\\;,]/g, "\\$&");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Tieu doi//Lich truc//VI", "METHOD:PUBLISH",
+    ...dutyReminders.flatMap((r) => [
+      "BEGIN:VEVENT", `UID:${r.id}@tieu-doi`, `DTSTAMP:${calTime(new Date())}`,
+      `DTSTART:${calTime(r.start)}`, `DTEND:${calTime(r.end)}`, `SUMMARY:${text(r.ten)}`,
+      "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${text(r.ten)}`, "TRIGGER:PT0M", "END:VALARM", "END:VEVENT"
+    ]), "END:VCALENDAR", ""];
+  try {
+    await giveFile(new Blob([lines.join("\r\n")], { type: "text/calendar" }), "lich-truc-tieu-doi.ics");
+  } catch (err) { toast(`Chưa tạo được lịch: ${err.message}`, "error"); }
+});
 
 const saveDuty = (next) => saveTogether(["meta"], (tx) => tx.objectStore("meta").put(next));
 

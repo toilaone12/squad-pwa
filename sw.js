@@ -1,5 +1,5 @@
 // Mỗi lần sửa giao diện hoặc logic, tăng số phiên bản này
-const CACHE_NAME = "tieu-doi-pwa-v9";
+const CACHE_NAME = "tieu-doi-pwa-v10";
 const FONTS = [500, 700, 800].flatMap((w) => [
   `./fonts/be-vietnam-pro-latin-${w}-normal.woff2`,
   `./fonts/be-vietnam-pro-vietnamese-${w}-normal.woff2`
