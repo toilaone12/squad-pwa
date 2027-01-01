@@ -1982,31 +1982,114 @@ $("group-rows").addEventListener("change", async (e) => {
 });
 
 // --- Xuất bảng ra Word hoặc ảnh ---
-const EXPORT_TITLE = "PHÂN CÔNG TRỰC LỄ";
-const EXPORT_HEAD = ["Ngày nghỉ lễ", "Danh sách người trực"];
+let EXPORT_TITLE = "";
+let EXPORT_HEAD = ["", ""];
+let exporting = null; // bảng đang mở: { ten, file, head, items, title, rows }
+document.body.append($("export-dialog")); // để mở được từ mọi tab
 
-function exportRows() {
-  const ids = [...$("export-picks").querySelectorAll("input:checked")].map((x) => Number(x.value));
-  return holiday.rows.filter((r) => ids.includes(r.id)).sort((a, b) => a.tu.localeCompare(b.tu))
-    .map((r) => ({ ngay: periodText(r), nguoi: r.thanh_vien.map((id, i) => `${i + 1}. ${holiday.names[id] || "Người đã xóa"}`) }));
-}
+const viDate = (ngay) => ngay.split("-").reverse().join("/");
+const pickedItems = () => {
+  const on = new Set([...$("export-picks").querySelectorAll("input:checked")].map((x) => x.value));
+  return exporting.items.filter((_, i) => on.has(String(i)));
+};
+const exportRows = () => exporting.rows(pickedItems());
+
 function renderExport() {
+  EXPORT_TITLE = exporting.title(pickedItems());
   const rows = exportRows();
-  $("export-table").innerHTML = `<table><caption>${EXPORT_TITLE}</caption>
+  $("export-table").innerHTML = `<table><caption>${escapeHtml(EXPORT_TITLE)}</caption>
     <tr>${EXPORT_HEAD.map((h) => `<th>${h}</th>`).join("")}</tr>
     ${rows.map((r) => `<tr><td>${escapeHtml(r.ngay)}</td><td>${r.nguoi.map(escapeHtml).join("<br>")}</td></tr>`).join("")}</table>`;
-  $("export-word").disabled = $("export-image").disabled = !rows.length;
+  ["export-word", "export-image", "export-zalo"].forEach((id) => { $(id).disabled = !rows.length; });
 }
+function openExport(config) {
+  if (!config.items.length) return toast("Chưa phân lần nào nên chưa có gì để xuất.", "error");
+  exporting = config;
+  EXPORT_HEAD = config.head;
+  $("export-title").textContent = config.ten;
+  $("export-picks").innerHTML = config.items.map((x, i) =>
+    `<label><input type="checkbox" value="${i}" ${x.on ? "checked" : ""} />${escapeHtml(x.label)}</label>`).join("");
+  renderExport();
+  $("export-dialog").showModal();
+}
+$("export-picks").addEventListener("change", renderExport);
+
+// Trực lễ
 $("h-export").addEventListener("click", () => {
   const today = localDate(new Date());
   const ahead = holiday.rows.filter((r) => r.den >= today);
   const on = new Set((ahead.length ? ahead : holiday.rows.slice(-1)).map((r) => r.id));
-  $("export-picks").innerHTML = [...holiday.rows].sort((a, b) => a.tu.localeCompare(b.tu)).map((r) =>
-    `<label><input type="checkbox" value="${r.id}" ${on.has(r.id) ? "checked" : ""} />${escapeHtml(periodText(r))} ${escapeHtml(r.ten || "")}</label>`).join("");
-  renderExport();
-  $("export-dialog").showModal();
+  openExport({
+    ten: "Bảng trực lễ", file: "phan-truc-le", head: ["Ngày nghỉ lễ", "Danh sách người trực"],
+    items: [...holiday.rows].sort((a, b) => a.tu.localeCompare(b.tu))
+      .map((r) => ({ r, on: on.has(r.id), label: `${periodText(r)} ${r.ten || ""}` })),
+    title: () => "PHÂN CÔNG TRỰC LỄ",
+    rows: (items) => items.map(({ r }) => ({
+      ngay: periodText(r), nguoi: r.thanh_vien.map((id, i) => `${i + 1}. ${holiday.names[id] || "Người đã xóa"}`)
+    }))
+  });
 });
-$("export-picks").addEventListener("change", renderExport);
+
+// Phân việc: chọn sẵn mọi việc của ngày phân gần nhất
+$("a-export").addEventListener("click", async () => {
+  const [assigns, tasks, members] = await Promise.all(["phan_viec", "cong_viec", "thanh_vien"].map(getAll));
+  const name = (id) => members.find((m) => m.id === id)?.ten_thanh_vien || "Người đã xóa";
+  const groups = new Map();
+  for (const a of assigns) {
+    const key = `${a.created_at || ""}__${a.id_cv}`;
+    if (!groups.has(key)) {
+      const d = new Date(a.created_at || NaN);
+      groups.set(key, {
+        ngay: isNaN(d) ? "" : viDate(localDate(d)),
+        viec: tasks.find((t) => t.id === a.id_cv)?.chi_tiet || "Việc đã xóa", nguoi: []
+      });
+    }
+    groups.get(key).nguoi.push(name(a.id_tv) + (a.thay_cho ? ` (thay ${name(a.thay_cho)})` : ""));
+  }
+  const list = [...groups.values()].reverse();
+  const oneDay = (items) => new Set(items.map((x) => x.ngay)).size === 1 && items[0].ngay;
+  openExport({
+    ten: "Bảng phân việc", file: "phan-viec", head: ["Công việc", "Người thực hiện"],
+    items: list.map((g) => ({ ...g, on: g.ngay === list[0].ngay, label: `${g.ngay} ${g.viec}` })),
+    title: (items) => "PHÂN CÔNG CÔNG VIỆC" + (oneDay(items) ? ` NGÀY ${items[0].ngay}` : ""),
+    rows: (items) => items.map((x) => ({
+      ngay: oneDay(items) || !x.ngay ? x.viec : `${x.viec} (${x.ngay})`,
+      nguoi: x.nguoi.map((t, i) => `${i + 1}. ${t}`)
+    }))
+  });
+});
+
+// Trực gác: chọn sẵn đêm phân gần nhất, mỗi ca một dòng
+$("g-export").addEventListener("click", async () => {
+  const [rows, members] = await Promise.all(["phan_truc_gac", "thanh_vien"].map(getAll));
+  const name = (id) => members.find((m) => m.id === id)?.ten_thanh_vien || "Người đã xóa";
+  const nights = new Map();
+  rows.forEach((r) => nights.set(r.created_at, [...(nights.get(r.created_at) || []), r]));
+  openExport({
+    ten: "Bảng trực gác", file: "truc-gac", head: ["Ca gác", "Người gác"],
+    items: [...nights.values()].reverse().map((ca, i) => ({ ca, on: i === 0, label: `Đêm ${viDate(ca[0].ngay)}` })),
+    title: (items) => "PHÂN CÔNG TRỰC GÁC" + (items.length === 1 ? ` ĐÊM ${viDate(items[0].ca[0].ngay)}` : ""),
+    rows: (items) => [...items].sort((a, b) => a.ca[0].ngay.localeCompare(b.ca[0].ngay)).flatMap(({ ca }) => ca.map((r) => ({
+      ngay: (items.length > 1 ? `Đêm ${viDate(r.ngay)}, ` : "") + slotText(r),
+      nguoi: [`${name(r.id_tv1)} - ${name(r.id_tv2)}`]
+    })))
+  });
+});
+
+// Gửi Zalo: điện thoại mở bảng chia sẻ, máy tính chép ảnh để dán vào khung chat
+$("export-zalo").addEventListener("click", async () => {
+  try {
+    const canvas = drawTable(exportRows());
+    const png = new Promise((res) => canvas.toBlob(res, "image/png"));
+    if (!matchMedia("(pointer: coarse)").matches && window.ClipboardItem && navigator.clipboard?.write) {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      $("export-dialog").close();
+      toast("Đã chép ảnh. Mở Zalo, chọn nhóm rồi bấm Ctrl+V.");
+    } else {
+      await giveFile(await png, exportName("png"));
+    }
+  } catch (err) { toast(`Chưa gửi được: ${err.message}`, "error"); }
+});
 
 // Điện thoại thì mở bảng chia sẻ (lưu vào Ảnh, Tệp, gửi Zalo), máy tính thì tải file về
 async function giveFile(blob, name) {
@@ -2023,7 +2106,7 @@ async function giveFile(blob, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-const exportName = (ext) => `phan-truc-le-${localDate(new Date())}.${ext}`;
+const exportName = (ext) => `${exporting.file}-${localDate(new Date())}.${ext}`;
 
 $("export-word").addEventListener("click", async () => {
   try {

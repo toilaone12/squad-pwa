@@ -131,7 +131,10 @@
         </form>
       </div>
 
-      <h2 class="list-title">Đã phân</h2>
+      <div class="list-head">
+        <h2 class="list-title">Đã phân</h2>
+        <button type="button" id="a-export" class="secondary">Xuất bảng</button>
+      </div>
       <div id="assign-list" class="cards"></div>
     </section>
         <!-- TRỰC GÁC -->
@@ -184,7 +187,10 @@
           <button type="button" id="g-setup" class="secondary">Sửa ca</button>
         </div>
       </form>
-      <h2 class="list-title">Đã phân gác</h2>
+      <div class="list-head">
+        <h2 class="list-title">Đã phân gác</h2>
+        <button type="button" id="g-export" class="secondary">Xuất bảng</button>
+      </div>
       <div id="guard-list" class="cards"></div>
 
       <dialog id="guard-dialog" class="dialog" aria-labelledby="guard-dialog-title">
@@ -293,6 +299,9 @@
           <h2 id="export-title">Bảng trực lễ</h2>
           <div id="export-picks" class="export-picks"></div>
           <div id="export-table" class="paper"></div>
+          <div class="form-actions">
+            <button type="button" id="export-zalo" class="primary">Gửi ảnh qua Zalo</button>
+          </div>
           <div class="form-actions">
             <button type="button" id="export-word" class="primary">Xuất Word</button>
             <button type="button" id="export-image" class="primary">Lưu ảnh</button>
